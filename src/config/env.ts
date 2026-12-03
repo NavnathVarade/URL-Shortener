@@ -13,7 +13,7 @@ const envSchema = z.object({
   PORT: z.coerce.number().min(1).max(65535).default(3000),
   APP_NAME: z.string().min(1).default('url-shortener'),
   BASE_URL: z.string().url().default('http://localhost:3000'),
-
+  FRONTEND_URL: z.string().url().default('http://localhost:5173'),
   // Database
   DATABASE_URL: z.string().min(1),
   DATABASE_POOL_MIN: z.coerce.number().default(2),

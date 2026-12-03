@@ -52,11 +52,26 @@ export function createApp(deps: AppDependencies): Application {
   );
 
   // ─── CORS ──────────────────────────────────────────────────────────────────
+  const allowedOrigins = [
+    'http://localhost:5173',
+    'http://localhost:4173',
+    env.FRONTEND_URL,
+  ].filter(Boolean);
+
   app.use(
     cors({
-      origin: env.NODE_ENV === 'production' ? env.BASE_URL : '*',
+      origin: (origin, callback) => {
+        if (!origin || allowedOrigins.includes(origin)) {
+          return callback(null, true);
+        }
+        return callback(new Error('Not allowed by CORS'));
+      },
       methods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-ID'],
+      allowedHeaders: [
+        'Content-Type',
+        'Authorization',
+        'X-Request-ID',
+      ],
       exposedHeaders: ['X-Request-ID', 'X-Short-Code'],
     }),
   );
