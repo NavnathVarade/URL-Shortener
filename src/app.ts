@@ -89,7 +89,20 @@ export function createApp(deps: AppDependencies): Application {
 
   // ─── Routes ────────────────────────────────────────────────────────────────
 
-  // Health checks (no rate limiting)
+  // Basic API status endpoint
+  app.get('/', (_req, res) => {
+    res.status(200).json({
+      status: 'ok',
+      message: 'URL Shortener API is running',
+    });
+  });
+
+  // Ignore browser favicon requests
+  app.get('/favicon.ico', (_req, res) => {
+    res.status(204).end();
+  });
+
+  // Health checks
   app.use('/', createHealthRouter(healthController));
 
   // URL routes (strict rate limit on shorten)

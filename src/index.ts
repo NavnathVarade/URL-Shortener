@@ -22,10 +22,14 @@ async function bootstrap(): Promise<void> {
   await prisma.$executeRaw`CREATE SEQUENCE IF NOT EXISTS url_seq START 1 INCREMENT 1`;
 
   // 2. Initialize BullMQ queue and worker
+  // Shared Upstash Redis connection settings.
+  // TLS is required when using a rediss:// Upstash connection.
   const bullConnection = {
     host: env.REDIS_HOST,
     port: env.REDIS_PORT,
     password: env.REDIS_PASSWORD || undefined,
+    db: env.REDIS_DB,
+    tls: env.REDIS_TLS ? {} : undefined,
   };
 
   const analyticsQueue = getAnalyticsQueue(bullConnection);
@@ -50,10 +54,9 @@ async function bootstrap(): Promise<void> {
     logger.info(
       {
         port: env.PORT,
-        env: env.NODE_ENV,
-        baseUrl: env.BASE_URL,
+        baseUrl: `http://localhost:${env.PORT}`,
       },
-      `🚀 URL Shortener API started`,
+      'URL Shortener API started',
     );
   });
 
@@ -67,36 +70,47 @@ async function bootstrap(): Promise<void> {
   //   4. Disconnect DB and Redis
   // ─────────────────────────────────────────────────────────────────────────
 
+  let shuttingDown = false;
+
   const shutdown = async (signal: string): Promise<void> => {
-    logger.info({ signal }, 'Received shutdown signal, starting graceful shutdown...');
+    if (shuttingDown) return;
+    shuttingDown = true;
 
-    // Stop HTTP server (no new connections)
-    server.close(async (err) => {
-      if (err) logger.error({ err }, 'Error closing HTTP server');
-
-      try {
-        // Close analytics worker (finish current jobs)
-        await analyticsWorker.close();
-        await analyticsQueue.close();
-        await queueEvents.close();
-
-        // Disconnect data stores
-        await disconnectDatabase();
-        await disconnectRedis();
-
-        logger.info('✅ Graceful shutdown complete');
-        process.exit(0);
-      } catch (shutdownErr) {
-        logger.error({ err: shutdownErr }, 'Error during shutdown');
-        process.exit(1);
-      }
-    });
+    logger.info({ signal }, 'Graceful shutdown started');
 
     // Force exit after 30 seconds
-    setTimeout(() => {
+    const forceTimeout = setTimeout(() => {
       logger.error('Forced shutdown after timeout');
       process.exit(1);
-    }, 30_000);
+    }, 30000);
+
+    // Stop HTTP server (no new connections)
+    try {
+      await new Promise<void>((resolve, reject) => {
+        server.close((err) => {
+          if (err) reject(err);
+          else resolve();
+        });
+      });
+
+      // Close analytics worker (finish current jobs)
+      await analyticsWorker.close();
+      await analyticsQueue.close();
+      await queueEvents.close();
+
+      // Disconnect data stores
+      await disconnectDatabase();
+      await disconnectRedis();
+
+      clearTimeout(forceTimeout);
+
+      logger.info('Application shut down successfully');
+      process.exit(0);
+    } catch (error) {
+      clearTimeout(forceTimeout);
+      logger.error({ error }, 'Error during shutdown');
+      process.exit(1);
+    }
   };
 
   process.on('SIGTERM', () => void shutdown('SIGTERM'));
@@ -104,7 +118,7 @@ async function bootstrap(): Promise<void> {
 
   // Unhandled rejection safety net
   process.on('unhandledRejection', (reason) => {
-    logger.error({ reason }, 'Unhandled Promise rejection');
+    logger.error({ reason }, 'Unhandled promise rejection');
     // Don't exit — let the process continue (log and alert)
   });
 

@@ -1,9 +1,17 @@
 import { Worker, Job } from 'bullmq';
-import { AnalyticsJobPayload } from '../types';
-import { AnalyticsRepository } from '../repositories/analytics.repository';
-import { UrlRepository } from '../repositories/url.repository';
 import { env } from '../config/env';
 import { logger } from '../config/logger';
+import { AnalyticsRepository } from '../repositories/analytics.repository';
+import { UrlRepository } from '../repositories/url.repository';
+import { AnalyticsJobPayload } from '../types';
+
+type RedisConnection = {
+  host: string;
+  port: number;
+  password?: string;
+  db?: number;
+  tls?: {};
+};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Analytics Worker
@@ -14,16 +22,27 @@ import { logger } from '../config/logger';
 // ─────────────────────────────────────────────────────────────────────────────
 
 export function createAnalyticsWorker(
-  connection: { host: string; port: number; password?: string },
+  connection: RedisConnection,
   analyticsRepo: AnalyticsRepository,
   urlRepo: UrlRepository,
 ): Worker<AnalyticsJobPayload> {
   const worker = new Worker<AnalyticsJobPayload>(
     env.ANALYTICS_QUEUE_NAME,
     async (job: Job<AnalyticsJobPayload>) => {
-      const { shortCode, ipAddress, userAgent, referer, country, device, clickedAt } = job.data;
+      const {
+        shortCode,
+        ipAddress,
+        userAgent,
+        referer,
+        country,
+        device,
+        clickedAt,
+      } = job.data;
 
-      logger.debug({ shortCode, jobId: job.id }, 'Processing analytics event');
+      logger.debug(
+        { jobId: job.id, shortCode },
+        'Processing analytics job',
+      );
 
       // Parallel writes: click event + increment counter
       await Promise.all([
@@ -39,10 +58,16 @@ export function createAnalyticsWorker(
         urlRepo.incrementClickCount(shortCode),
       ]);
 
-      logger.debug({ shortCode, jobId: job.id }, 'Analytics event processed');
+      logger.debug(
+        { jobId: job.id, shortCode },
+        'Analytics job completed',
+      );
     },
     {
-      connection,
+      connection: {
+        ...connection,
+        maxRetriesPerRequest: null,
+      },
       concurrency: env.ANALYTICS_WORKER_CONCURRENCY,
       // Graceful shutdown: finish current jobs before stopping
       // Stalled job detection: mark job as failed if it doesn't heartbeat
@@ -52,7 +77,7 @@ export function createAnalyticsWorker(
   );
 
   worker.on('completed', (job) => {
-    logger.debug({ jobId: job.id, shortCode: job.data.shortCode }, 'Click event recorded');
+    logger.debug({ jobId: job.id }, 'Analytics job completed');
   });
 
   worker.on('failed', (job, err: Error) => {
@@ -68,7 +93,7 @@ export function createAnalyticsWorker(
 
   logger.info(
     { concurrency: env.ANALYTICS_WORKER_CONCURRENCY },
-    '✅ Analytics worker started',
+    'Analytics worker started',
   );
 
   return worker;

@@ -1,7 +1,16 @@
-import { Queue, Worker, Job, QueueEvents } from 'bullmq';
-import { AnalyticsJobPayload } from '../types';
+import { Queue, QueueEvents } from 'bullmq';
 import { env } from '../config/env';
 import { logger } from '../config/logger';
+import { AnalyticsJobPayload } from '../types';
+
+type RedisConnection = {
+  host: string;
+  port: number;
+  password?: string;
+  db?: number;
+  tls?: {};
+};
+
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Analytics Queue (BullMQ)
@@ -14,30 +23,42 @@ import { logger } from '../config/logger';
 // A p99 redirect should be <20ms. DB writes are ~5–20ms each.
 // BullMQ persists jobs in Redis, so no events are lost if the DB is slow.
 // ─────────────────────────────────────────────────────────────────────────────
-
 let analyticsQueue: Queue<AnalyticsJobPayload> | null = null;
 
 /**
  * Lazily initializes the analytics queue (producer side).
  * Reuses the existing redisBullMQ connection.
  */
-export function getAnalyticsQueue(connection: { host: string; port: number; password?: string }): Queue<AnalyticsJobPayload> {
+export function getAnalyticsQueue(
+  connection: RedisConnection,
+): Queue<AnalyticsJobPayload> {
   if (analyticsQueue) return analyticsQueue;
 
-  analyticsQueue = new Queue<AnalyticsJobPayload>(env.ANALYTICS_QUEUE_NAME, {
-    connection,
-    defaultJobOptions: {
-      removeOnComplete: { count: 1000 },   // Keep last 1000 completed jobs for debugging
-      removeOnFail: { count: 5000 },        // Keep last 5000 failed for alerting
-      attempts: 3,
-      backoff: {
-        type: 'exponential',
-        delay: 1000,
+  analyticsQueue = new Queue<AnalyticsJobPayload>(
+    env.ANALYTICS_QUEUE_NAME,
+    {
+      connection,
+      defaultJobOptions: {
+        removeOnComplete: { count: 1000 },     // Keep last 1000 completed jobs for debugging
+        removeOnFail: { count: 5000 },          // Keep last 5000 failed for alerting
+        attempts: 3,
+        backoff: {
+          type: 'exponential',
+          delay: 1000,
+        },
       },
     },
+  );
+
+  analyticsQueue.on('error', (error) => {
+    logger.error({ error }, 'Analytics queue error');
   });
 
-  logger.info({ queue: env.ANALYTICS_QUEUE_NAME }, 'Analytics queue initialized');
+  logger.info(
+    { queue: env.ANALYTICS_QUEUE_NAME },
+    'Analytics queue initialized',
+  );
+
   return analyticsQueue;
 }
 
@@ -63,46 +84,17 @@ export async function enqueueAnalyticsEvent(
 // ─────────────────────────────────────────────────────────────────────────────
 // Queue Event Monitor (for observability)
 // ─────────────────────────────────────────────────────────────────────────────
-
 export function createQueueEvents(
-  connection: { host: string; port: number; password?: string },
+  connection: RedisConnection,
 ): QueueEvents {
-  const events = new QueueEvents(env.ANALYTICS_QUEUE_NAME, { connection });
+  const events = new QueueEvents(
+    env.ANALYTICS_QUEUE_NAME,
+    { connection },
+  );
 
-  events.on('completed', ({ jobId }) => {
-    logger.debug({ jobId }, 'Analytics job completed');
-  });
-
-  events.on('failed', ({ jobId, failedReason }) => {
-    logger.error({ jobId, reason: failedReason }, 'Analytics job failed');
-  });
-
-  events.on('stalled', ({ jobId }) => {
-    logger.warn({ jobId }, 'Analytics job stalled');
+  events.on('error', (error) => {
+    logger.error({ error }, 'Analytics queue events error');
   });
 
   return events;
 }
-
-export type { Queue, Worker, Job };
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
