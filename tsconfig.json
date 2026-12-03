@@ -1,3 +1,4 @@
+
 {
   "compilerOptions": {
     "target": "ES2022",
@@ -22,11 +23,19 @@
     "declarationMap": true,
     "sourceMap": true,
     "removeComments": false,
-    "baseUrl": ".",
+    "baseUrl": "./",
     "paths": {
       "@/*": ["src/*"]
     }
   },
-  "include": ["src/**/*", "tests/unit/url.service.test.ts"],
-  "exclude": ["node_modules", "dist", "tests", "coverage"]
+  "include": [
+    "src/**/*",
+    "tests/unit/url.service.test.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "dist",
+    "tests",
+    "coverage"
+  ]
 }
